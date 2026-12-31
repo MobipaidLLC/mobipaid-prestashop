@@ -1,0 +1,75 @@
+<?xml version="1.0"?>
+<ruleset name="Mobipaid">
+ <description>PSR-12, security and PHP compatibility checks for the Mobipaid PrestaShop module.</description>
+
+ <file>./mobipaid</file>
+
+ <arg name="extensions" value="php"/>
+ <arg value="sp"/>
+
+ <config name="testVersion" value="7.2-"/>
+
+ <!-- PSR-12, indented with one space per .editorconfig. PrestaShop loads the module, controllers and upgrade scripts by name, without namespaces. -->
+ <rule ref="PSR12">
+  <exclude name="PSR1.Classes.ClassDeclaration.MissingNamespace"/>
+  <exclude name="PSR1.Files.SideEffects.FoundWithSymbols"/>
+  <exclude name="Squiz.Classes.ValidClassName.NotCamelCaps"/>
+ </rule>
+ <rule ref="Generic.WhiteSpace.ScopeIndent">
+  <properties>
+   <property name="indent" value="1"/>
+   <property name="tabIndent" value="false"/>
+  </properties>
+ </rule>
+ <rule ref="PSR2.Methods.FunctionCallSignature">
+  <properties>
+   <property name="indent" value="1"/>
+  </properties>
+ </rule>
+ <rule ref="Squiz.Functions.MultiLineFunctionDeclaration">
+  <properties>
+   <property name="indent" value="1"/>
+  </properties>
+ </rule>
+ <rule ref="PSR2.ControlStructures.SwitchDeclaration">
+  <properties>
+   <property name="indent" value="1"/>
+  </properties>
+ </rule>
+ <rule ref="PSR12.ControlStructures.ControlStructureSpacing">
+  <properties>
+   <property name="indent" value="1"/>
+  </properties>
+ </rule>
+ <rule ref="Generic.Files.LineLength">
+  <exclude-pattern>*/translations/*</exclude-pattern>
+ </rule>
+
+ <!-- Code execution, deserialisation and debug output are never allowed. -->
+ <rule ref="Generic.PHP.ForbiddenFunctions">
+  <properties>
+   <property name="forbiddenFunctions" type="array">
+    <element key="eval" value="null"/>
+    <element key="exec" value="null"/>
+    <element key="shell_exec" value="null"/>
+    <element key="system" value="null"/>
+    <element key="passthru" value="null"/>
+    <element key="proc_open" value="null"/>
+    <element key="popen" value="null"/>
+    <element key="unserialize" value="json_decode"/>
+    <element key="print_r" value="null"/>
+    <element key="var_dump" value="null"/>
+    <element key="var_export" value="null"/>
+    <element key="md5" value="hash_hmac"/>
+    <element key="rand" value="random_bytes"/>
+    <element key="mt_rand" value="random_int"/>
+   </property>
+  </properties>
+ </rule>
+ <rule ref="Generic.PHP.DeprecatedFunctions"/>
+ <rule ref="Squiz.PHP.Eval"/>
+ <rule ref="Squiz.PHP.DiscouragedFunctions"/>
+
+ <!-- PHP 7.2 (PrestaShop 1.7.8) up to the newest version PHPCompatibility knows. -->
+ <rule ref="PHPCompatibility"/>
+</ruleset>
