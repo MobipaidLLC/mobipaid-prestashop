@@ -1,146 +1,125 @@
 <?php
+
 /**
-* 2020 Mobipaid
-*
-* NOTICE OF Mobipaid
-*
-* This source file is subject to the General Public License) (GPL 3.0)
-* that is bundled with this package in the file LICENSE.txt.
-* It is also available through the world-wide-web at this URL:
-* http://opensource.org/licenses/gpl-3.0.php
-* If you did not receive a copy of the license and are unable to
-* obtain it through the world-wide-web, please send an email
-* to license@prestashop.com so we can send you a copy immediately.
-*
-*  @author    Mobipaid <info@mobipaid.com>
-*  @copyright 2020 Mobipaid
-*  @license   https://www.gnu.org/licenses/gpl-3.0.html  General Public License (GPL 3.0)
-*  International Registered Trademark & Property of Mobipaid
-*/
+ * Copyright © Mobipaid.
+ * Licensed under the GNU General Public License v3.0 or later; see LICENSE.
+ */
 
-require_once(dirname(__FILE__).'/../../core/mobipaidApi.php');
-require_once(dirname(__FILE__).'/paymentResponse.php');
-
+/**
+ * Brings the customer back from the Mobipaid payment page.
+ *
+ * Never marks an order as paid: only the
+ * signed webhook can do that.
+ *
+ * @since 1.0.0
+ */
 class MobipaidValidationModuleFrontController extends ModuleFrontController
 {
-    protected $orderConfirmationUrl = 'index.php?controller=order-confirmation';
+ /**
+  * Always use https when the store has it.
+  *
+  * @var bool
+  */
+ public $ssl = true;
 
-    /**
-     * this function run when we access the controller.
-     */
-    public function postProcess()
-    {
-        $cartId = (int)Tools::getValue('cart_id');
-        $this->module->addPluginLogger('Mobipaid - process return url', 1, null, 'Cart', $cartId, true);
+ /**
+  * Show the order, or the checkout page for a cancelled or failed payment.
+  *
+  * The link must carry the token of the payment and
+  * belong to the customer who is signed in.
+  *
+  * @return void
+  */
+ public function postProcess()
+ {
+  $cart = $this->getRequestedCart();
+  if (null === $cart) {
+   Tools::redirect($this->context->link->getPageLink('history', true));
+   return;
+  }
 
-        $this->module->addPluginLogger('validate order', 1, null, 'Cart', $cartId, true);
-        $this->validateOrder($cartId);
-    }
+  $repository = $this->module->getRepository();
+  if ('cancel' === Tools::getValue('status')) {
+   $this->module->getProcessor()->cancel((int)$cart->id);
+  }
 
-    /**
-     * to validate order status and redirect to success or failed page.
-     *
-     * @param int $cartId
-     *
-     * @return void
-     */
-    protected function validateOrder($cartId)
-    {
-        for ($i=1; $i<= 10; $i++) {
-            $this->module->addPluginLogger('get transaction log data: '.$i, 1, null, 'Cart', $cartId, true);
-            $order = $this->module->getOrderByCartId($cartId);
-            if (!empty($order)) {
-                break;
-            }
-            sleep(1);
-        }
+  $status = $repository->findByCart((int)$cart->id)['status'];
+  $isCanceled = $repository::CANCELED === $status;
 
-        $this->module->addPluginLogger(
-            'transaction log order : '.json_encode($order),
-            1,
-            null,
-            'Cart',
-            $cartId,
-            true
-        );
-        
-        if (empty($order) || empty($order['order_status'])) {
-            $this->module->addPluginLogger('Mobipaid - status url late', 1, null, 'Cart', $cartId, true);
-            $cart = $this->context->cart;
-            $cartId = $cart->id;
-            $currency = $this->context->currency;
-            $total = (float)($cart->getOrderTotal(true, Cart::BOTH));
-            $customer = new Customer($cart->id_customer);
+  if ($isCanceled || $repository::FAILED === $status) {
+   $this->restoreCart($cart);
+   $this->errors[] = $this->module->text($isCanceled ? 'payment_canceled' : 'payment_failed');
+   $this->redirectWithNotifications($this->context->link->getPageLink('order', true));
+   return;
+  }
 
-            $this->module->validateOrder(
-                $cartId,
-                Configuration::get('MOBIPAID_PAYMENT_STATUS_PENDING'),
-                $total,
-                $this->module->displayName,
-                null,
-                array(),
-                $currency->id,
-                false,
-                $customer->secure_key
-            );
-            $transactionLog = array();
-            $transactionLog['transaction_id'] = 0;
-            $transactionLog['cart_id'] = $cartId;
-            $transactionLog['order_status'] = Configuration::get('MOBIPAID_PAYMENT_STATUS_PENDING');
-            $transactionLog['payment_id'] = 0;
-            $transactionLog['currency'] = $currency->iso_code;
-            $transactionLog['amount'] = $total;
-            $transactionLog['payment_response'] = "";
-            $orderId = $this->module->currentOrder;
+  Tools::redirect($this->context->link->getPageLink('order-confirmation', true, null, [
+   'id_cart' => (int)$cart->id,
+   'id_module' => (int)$this->module->id,
+   'id_order' => (int)Order::getIdByCartId((int)$cart->id),
+   'key' => $this->context->customer->secure_key,
+  ]));
+ }
 
-            $this->module->saveTransactionLog($transactionLog, $orderId);
-            $this->redirectPaymentReturn();
-        } else {
-                $this->module->addPluginLogger(
-                    'Mobipaid - redirect success validate return url',
-                    1,
-                    null,
-                    'Cart',
-                    $cartId,
-                    true
-                );
-                $this->redirectSuccess($cartId);
-        }
-    }
+ /**
+  * Get the paid cart when the link is valid for this customer.
+  *
+  * The token differs from the webhook token, so a customer
+  * cannot use this link to confirm a payment.
+  *
+  * @return Cart|null Cart, or null when the link must be refused.
+  */
+ private function getRequestedCart(): ?Cart
+ {
+  $cartId = Tools::getValue('id_cart');
+  $payment = Mobipaid\PrestaShop\Security::isValidId($cartId)
+   ? $this->module->getRepository()->findByCart((int)$cartId)
+   : null;
 
-    /**
-     * redirect to pending payment page
-     *
-     * @return void
-     */
-    protected function redirectPaymentReturn()
-    {
-        $url = $this->context->link->getModuleLink('mobipaid', 'paymentReturn', array(
-            'secure_key' => $this->context->customer->secure_key), true);
-        $this->module->addPluginLogger(
-            'rediret to payment return : '.$url,
-            1,
-            null,
-            'Cart',
-            $this->context->cart->id,
-            true
-        );
-        Tools::redirect($url);
-        exit;
-    }
+  if (null === $payment || '' === $payment['secret_key']) {
+   return null;
+  }
 
-    /**
-     * redirect to thankyou page
-     *
-     * @return void
-     */
-    protected function redirectSuccess($cartId)
-    {
-        Tools::redirect(
-            $this->orderConfirmationUrl.
-            '&id_cart='.$cartId.
-            '&id_module='.(int)$this->module->id.
-            '&key='.$this->context->customer->secure_key
-        );
-    }
+  $expected = Mobipaid\PrestaShop\Security::webhookToken(
+   'return-' . (int)$cartId,
+   $payment['currency'],
+   $payment['reference'],
+   $payment['secret_key']
+  );
+
+  $cart = new Cart((int)$cartId);
+  $isOwner = (int)$this->context->customer->id > 0
+   && (int)$this->context->customer->id === (int)$cart->id_customer;
+
+  return $isOwner && Mobipaid\PrestaShop\Security::verifyWebhookToken(Tools::getValue('mp_token'), $expected)
+   ? $cart
+   : null;
+ }
+
+ /**
+  * Put the products of an unpaid order back in the cart.
+  *
+  * Skipped when the customer has already
+  * filled a new cart.
+  *
+  * @param Cart $cart Cart of the unpaid order.
+  * @return void
+  */
+ private function restoreCart(Cart $cart): void
+ {
+  if ((int)$this->context->cart->id && $this->context->cart->nbProducts() > 0) {
+   return;
+  }
+
+  $copy = $cart->duplicate();
+  if (!$copy || !$copy['success']) {
+   return;
+  }
+
+  $this->context->cart = $copy['cart'];
+  $this->context->cookie->id_cart = (int)$copy['cart']->id;
+
+  CartRule::autoAddToCart($this->context);
+  $this->context->cookie->write();
+ }
 }
