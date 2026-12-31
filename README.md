@@ -1,104 +1,127 @@
-=== Mobipaid ===
+<div align="center">
 
-Contributors: mobipaid
-Tags: credit card, mobipaid, google pay, apple pay, nedbank, payment method, payment gateway
-Requires at least: 1.7
-Tested up to: 1.7.42
-Requires PHP: 7.0
-Stable tag: 1.0.0
-License: GPLv3
-License URI: https://www.gnu.org/licenses/gpl-3.0.html
+  <h1>Mobipaid for PrestaShop</h1>
+  <p>
+    Official PrestaShop payment module for Mobipaid!
+  </p>
 
-Payments over multiple channels
+  <h4>
+    <a href="https://github.com/MobipaidLLC/mobipaid-prestashop#readme">Documentation</a>
+    <span> · </span>
+    <a href="https://github.com/MobipaidLLC/mobipaid-prestashop/issues/">Report Bug</a>
+    <span> · </span>
+    <a href="https://github.com/MobipaidLLC/mobipaid-prestashop/issues/">Request Feature</a>
+  </h4>
+</div>
 
-== Description ==
+<br />
 
-= Because you want more than just a shopping cart experience =
+<!-- About the Project -->
 
-* Take payments online and offline
-* Use your preferred merchant service provider
-* Promote directly on Facebook, LinkedIn and Twitter
+## 📝 About the Project
 
-= Changing the way you take card-not-present payments. =
+The **Mobipaid for PrestaShop** module lets merchants accept card-not-present payments in their PrestaShop store. Customers pay on Mobipaid's hosted payment page with credit/debit cards, Apple Pay, Google Pay, SEPA, Nedbank EFT and more, and the order is updated by a signed webhook.
 
-Mobipaid is a single card-not-present payment platform that allows you to accept payments in a variety of ways: SEPA, Paypal, Credit/Debit Card, Nedbank EFT, google pay, apple pay and more. Add Mobipaid to your shopping cart for easy and secure payments during checkout, or use your Mobipaid portal to deliver payment requests to your customers using text messaging (SMS), email, social media, and QR codes.
+<!-- Features -->
 
-Mobipaid is the best payment solution available for merchants who need payment flexibility, or if your business has grown beyond just eCommerce and the service you offer requires you to take payments anywhere, anytime.
- 
-== Features ==
+### 🌟 Features
 
-* Accept payments via Mobipaid.
-* Partial / Full refund.
- 
-== Localization ==
+- **Hosted Checkout**: Redirects customers to a Mobipaid payment link per order.
+- **Clear Status**: Orders wait as "Awaiting Mobipaid payment" until they are paid.
+- **Refunds**: Full and partial refunds from the PrestaShop order page via the API.
+- **Signed Webhooks**: HMAC-SHA256 tokens, amount checks and idempotent updates.
+- **Translations**: Ready out of the box with translations for 18 languages.
+- **Sandbox & Live**: Test and live modes driven by your Mobipaid API access key.
+- **Safe Logging**: Optional debug log with keys, tokens and card data redacted.
 
-* English (default) - always included.
-* Arabic (ar)
-* Danish (da_DK)
-* German (de_DE)
-* English(US) (en_US)
-* Spanish(Spain) (es_ES)
-* Finnish (fi)
-* French (fr_FR)
-* Indonesian (id_ID)
-* Italian (it_IT)
-* Japanese (ja)
-* Korean (ko_KR)
-* Dutch (nl_NL)
-* Polish (pl_PL)
-* Portuguese(Portugal) (pt_PT)
-* Russian (ru_RU)
-* Swedish (sv_SE)
-* Turkish (tr_TR)
-* Chinese(China) (zh_CN)
+<!-- Getting Started -->
 
-== Installation ==
+## 🚀 Getting Started
 
-Note: Prestashop 1.7.0.0 - 1.7.4.2 must be installed for this plugin to work.
+<!-- Prerequisites -->
 
-= Automatic installation =
+### 🔧 Prerequisites
 
-Automatic installation is the easiest option as Prestashop handles the file transfers itself and you don’t need to leave your web browser. To do an automatic install of the Mobipaid plugin, log in to your Prestashop admin dashboard, navigate to Modules menu and click Modules and Services then click Selection tab.
+- **PrestaShop** (v1.7.8.0 – v9.x)
+- **SSL Certificate** (HTTPS required for production mode)
+- **PHP** (v7.2+ required, as supported by your PrestaShop version, with the cURL extension)
+- An active **Mobipaid Merchant Account** and **API Access Key** from the [Mobipaid Portal](https://merchant.mobipaid.com)
 
-In the search field type “Mobipaid” and click Search Plugins. Once you’ve found our plugin you can view details about it such as the point release, rating, and description. Most importantly, of course, you can install it by simply clicking "Install" button, then "Configure".
+<!-- Installation -->
 
-= Manual installation =
+### 🏃 Installation
 
-The manual installation method involves downloading our plugin and uploading it to prestashop admin panel. 
+1. Go to **Modules > Module Manager**, click **Upload a module** and select `mobipaid-prestashop-<version>.zip`.
+2. Click **Configure**, enter your access key and save. Mobipaid appears at checkout once a valid key is saved.
+3. Check **Payment > Preferences**: Mobipaid must be allowed for your currencies, customer groups, countries and carriers.
 
+To update, upload the new zip the same way. Settings and payment records are kept.
 
-1. Log in to your Prestashop admin dashboard
-2. Navigate to Modules menu and click "Modules and Services".
-3. Click "Upload a module" button.
-4. Upload the entire `mobipaid.zip`.
-5. After module installed, click configure button to configure the plugin.
+Unpaid orders older than 24 hours are cancelled when the next webhook arrives, which releases their stock.
 
-== Frequently Asked Questions ==
+<!-- Refunds -->
 
-= Does this require an SSL certificate? =
+### 💸 Refunds
 
-Yes! In Live Mode, an SSL certificate must be installed on your site to use Mobipaid.
+| Action on the order page                     | Result                                                      |
+| -------------------------------------------- | ----------------------------------------------------------- |
+| **Partial refund** or **Standard refund**    | Refunds the amount of the credit slip.                      |
+| Change the status to **Refunded**            | Refunds everything that has not been refunded yet.          |
+| Refund with **Generate a voucher** turned on | Creates the voucher only; no money is returned by Mobipaid. |
 
-= Does this support both production mode and sandbox mode for testing? =
+If Mobipaid refuses a refund, PrestaShop shows the reason and nothing changes on the order.
 
-Yes, it does - production and sandbox mode is driven by the API Access keys you use.
+<!-- Available Settings -->
 
-= Where can I can get support? =
+### 📜 Available Settings
 
-You can contact developer with this [link](https://mobipaid.com/contact/).
+| Setting       | Description                                                                             |
+| ------------- | --------------------------------------------------------------------------------------- |
+| `Title`       | Payment method title presented to customers during checkout.                            |
+| `Description` | Payment method description displayed to customers during checkout.                      |
+| `Access Key`  | API access key issued by the Mobipaid Merchant Portal (never shown again).              |
+| `Debug Log`   | Write redacted payment details to **Advanced Parameters > Logs**. Errors always appear. |
 
-== Screenshots ==
+<!-- Development -->
 
-1. Mobipaid title.
-2. The settings panel used to configure Mobipaid.
-3. Checkout with Mobipaid.
-4. Mobipaid payment page.
+### 🧪 Development
 
-== Changelog ==
+```bash
+  composer install
+  composer test            # PHP unit tests
+  composer test:coverage   # fails below 100%
+  composer lint            # PSR-12 and security checks
+  composer lint:compat     # PHP 7.2+ compatibility
+```
 
-= 1.0.1 2020-05-19 =
-* add parameter item_price and sku on postlink request
-* change the way to receive response from gateway
+See [tests/README.md](tests/README.md) for details. To build the module zip into `build/`, run `python .github/scripts/build-packages.py`.
 
-= 1.0.0 2020-04-07 =
-* Initial release
+<!-- Contributing -->
+
+## 👋 Contributing
+
+Contributions are welcome! Please read our [Contributing Guidelines](.github/CONTRIBUTING.md) for details on our code of conduct, the Git branching and release workflow (`develop-<version>` ➔ `v<version>` ➔ `master`), and how to submit pull requests.
+
+<!-- License -->
+
+## ⚠️ License
+
+This module is licensed under the [GNU General Public License v3.0](./LICENSE).
+
+<!-- Contact -->
+
+## 🤝 Contact
+
+Mobipaid Team - [info@mobipaid.com](mailto:info@mobipaid.com)
+
+Project Link: [https://github.com/MobipaidLLC/mobipaid-prestashop](https://github.com/MobipaidLLC/mobipaid-prestashop)
+
+<!-- Acknowledgements -->
+
+## 🎓 Acknowledgements
+
+We extend our gratitude to the creators and maintainers of the outstanding tools and libraries that power this project:
+
+- [PrestaShop](https://www.prestashop.com/) - For the eCommerce platform and module architecture.
+- [Smarty](https://www.smarty.net/) - For the template engine behind the module views.
+- [Mobipaid Engineering](https://mobipaid.com) - For payment infrastructure and API v2 services.

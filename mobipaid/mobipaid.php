@@ -1,979 +1,771 @@
 <?php
+
 /**
-* 2020 Mobipaid
-*
-* NOTICE OF Mobipaid
-*
-* This source file is subject to the General Public License) (GPL 3.0)
-* that is bundled with this package in the file LICENSE.txt.
-* It is also available through the world-wide-web at this URL:
-* http://opensource.org/licenses/gpl-3.0.php
-* If you did not receive a copy of the license and are unable to
-* obtain it through the world-wide-web, please send an email
-* to license@prestashop.com so we can send you a copy immediately.
-*
-*  @author    Mobipaid <info@mobipaid.com>
-*  @copyright 2020 Mobipaid
-*  @license   https://www.gnu.org/licenses/gpl-3.0.html  General Public License (GPL 3.0)
-*  International Registered Trademark & Property of Mobipaid
-*/
-
-require_once(dirname(__FILE__).'/core/mobipaidApi.php');
-
-use PrestaShop\PrestaShop\Core\Payment\PaymentOption;
+ * Copyright © Mobipaid.
+ * Licensed under the GNU General Public License v3.0 or later; see LICENSE.
+ */
 
 if (!defined('_PS_VERSION_')) {
-    exit;
+ exit;
 }
 
+use Mobipaid\PrestaShop\AccessKeyCheck;
+use Mobipaid\PrestaShop\Logger;
+use Mobipaid\PrestaShop\PaymentProcessor;
+use Mobipaid\PrestaShop\PaymentRepository;
+use Mobipaid\PrestaShop\PosLink;
+use Mobipaid\PrestaShop\RefundException;
+use Mobipaid\PrestaShop\Security;
+use Mobipaid\PrestaShop\Webhook;
+use PrestaShop\PrestaShop\Core\Module\Exception\ModuleErrorException;
+use PrestaShop\PrestaShop\Core\Payment\PaymentOption;
+
+foreach (
+ [
+  'AccessKeyCheck',
+  'Api',
+  'Logger',
+  'PaymentProcessor',
+  'PaymentRepository',
+  'PosLink',
+  'RefundException',
+  'Security',
+  'Webhook',
+ ] as $mobipaidClass
+) {
+ require_once __DIR__ . '/src/' . $mobipaidClass . '.php';
+}
+
+/**
+ * Mobipaid payment module for PrestaShop.
+ *
+ * Offers the hosted Mobipaid payment page at checkout, keeps the settings
+ * and refunds payments from the PrestaShop order page.
+ *
+ * @since 1.0.0
+ */
 class Mobipaid extends PaymentModule
 {
-    private $html = '';
-    private $postErrors = array();
-
-    public $paymentDescription;
-    public $title;
-    public $accessKey;
-    public $enableLogOption;
-    public $isLoggerActive;
-
-    /**
-     * constructor of the Mobipaid plugin.
-     *
-     */
-    public function __construct()
-    {
-        $this->name = 'mobipaid';
-        $this->tab = 'payments_gateways';
-        $this->version = '1.0.2';
-        $this->author = 'Mobipaid';
-        $this->module_key = '1569498170f6de365fb2248b7a12cc52';
-        $this->currencies = true;
-        $this->is_test_mode = Tools::substr(Configuration::get('MOBIPAID_ACCESS_KEY'), 0, 7) != 'mp_live';
-        $this->currencies_mode = 'checkbox';
-
-        if (Configuration::get('MOBIPAID_ENABLE_LOGGING') == 'log_option_yes') {
-            $this->isLoggerActive = true;
-        } else {
-            $this->isLoggerActive = false;
-        }
-        
-        $config = Configuration::getMultiple(
-            array(
-                'MOBIPAID_DESCRIPTION',
-                'MOBIPAID_TITLE',
-                'MOBIPAID_ACCESS_KEY',
-                'MOBIPAID_ENABLE_LOGGING'
-            )
-        );
-        if (!empty($config['MOBIPAID_TITLE'])) {
-            $this->title = $config['MOBIPAID_TITLE'];
-        }
-        if (!empty($config['MOBIPAID_DESCRIPTION'])) {
-            $this->paymentDescription = $config['MOBIPAID_DESCRIPTION'];
-        }
-        if (!empty($config['MOBIPAID_ACCESS_KEY'])) {
-            $this->accessKey = $config['MOBIPAID_ACCESS_KEY'];
-        }
-        if (!empty($config['MOBIPAID_ENABLE_LOGGING'])) {
-            $this->enableLogOption = $config['MOBIPAID_ENABLE_LOGGING'];
-        }
-
-
-        $this->bootstrap = true;
-        parent::__construct();
-
-        $this->displayName = 'Mobipaid';
-        $this->description = "Receive payments using Mobipaid.";
-        $this->confirmUninstall = $this->l('Are you sure you want to delete these details?');
-        $this->ps_versions_compliancy = array('min' => '1.7.1.0', 'max' => _PS_VERSION_);
-
-        if (!isset($this->accessKey)) {
-            $this->warning = $this->l('Access key must be configured before using this module.');
-        }
-        if (!count(Currency::checkPaymentCurrencies($this->id))) {
-            $this->warning = $this->l('No currency has been set for this module.');
-        }
-    }
-
-    /**
-     * install the Mobipaid plugin.
-     *
-     * @return boolean
-     */
-    public function install()
-    {
-        $this->warning = null;
-
-        if (is_null($this->warning) && !function_exists('curl_init')) {
-            $this->warning = $this->l('cURL is required to use this module. Please install the php extention cURL.');
-        }
-
-        if (is_null($this->warning) && !$this->addMobipaidOrderStatus()) {
-            $this->warning = $this->l('There was an Error creating a custom order status.');
-        }
-
-        if (is_null($this->warning)
-            && !(parent::install()
-            && $this->registerHook('paymentReturn')
-            && $this->registerHook('updateOrderStatus')
-            && $this->registerHook('displayInvoice')
-            && $this->registerHook('displayAdminOrder')
-            && $this->registerHook('header')
-            && $this->registerHook('actionOrderSlipAdd')
-            && $this->registerHook('paymentOptions'))) {
-            $this->warning = $this->l('There was an Error installing the module.');
-        }
-        if (is_null($this->warning) && !$this->createOrderRefTables()) {
-            $this->warning = $this->l('There was an Error creating a custom table.');
-        }
-        
-        return is_null($this->warning);
-    }
-
-    /**
-     * uninstall the Mobipaid plugin.
-     *
-     * @return boolean
-     */
-    public function uninstall()
-    {
-        $sql = "DELETE FROM `"._DB_PREFIX_."order_state` WHERE `module_name`='mobipaid'";
-        if (!Db::getInstance()->Execute($sql)) {
-            return false;
-        }
-
-        $sql = "DELETE FROM `"._DB_PREFIX_."order_state_lang`
-        WHERE `id_order_state`='".Configuration::get('MOBIPAID_PAYMENT_STATUS_PENDING')."'";
-        if (!Db::getInstance()->Execute($sql)) {
-            return false;
-        }
-
-        if (!Configuration::deleteByName('MOBIPAID_DESCRIPTION')
-                || !Configuration::deleteByName('MOBIPAID_TITLE')
-                || !Configuration::deleteByName('MOBIPAID_PAYMENT_STATUS_PENDING')
-                || !Configuration::deleteByName('MOBIPAID_ACCESS_KEY')
-                || !Configuration::deleteByName('MOBIPAID_ENABLE_LOGGING')
-                || !$this->unregisterHook('paymentReturn')
-                || !$this->unregisterHook('updateOrderStatus')
-                || !$this->unregisterHook('displayInvoice')
-                || !$this->unregisterHook('displayAdminOrder')
-                || !$this->unregisterHook('actionOrderSlipAdd')
-                || !$this->unregisterHook('header')
-                || !$this->unregisterHook('paymentOptions')
-                || !parent::uninstall()) {
-            return false;
-        }
-        return true;
-    }
-
-    /**
-     * create mobipaid_order_ref table to save
-     * payment response from gateway.
-     *
-     * @return boolean
-     */
-    public function createOrderRefTables()
-    {
-        $sql= "CREATE TABLE IF NOT EXISTS `mobipaid_order_ref`(
-            `id` INT(10) NOT NULL AUTO_INCREMENT PRIMARY KEY,
-            `order_id` INT(10) NOT NULL,
-            `transaction_id` VARCHAR(32) NOT NULL,
-            `cart_id` VARCHAR(32) NOT NULL,
-            `order_status` VARCHAR(2) NOT NULL,
-            `payment_id` VARCHAR(32) NOT NULL,
-            `currency` VARCHAR(3) NOT NULL,
-            `amount` decimal(17,2) NOT NULL,
-            `payment_response` LONGTEXT NULL,
-            `refund_response` LONGTEXT NULL)";
-
-        if (!Db::getInstance()->Execute($sql)) {
-            return false;
-        }
-        return true;
-    }
-
-    /**
-     * validate required field in mobipaid backend configuration.
-     *
-     * @return string
-     */
-    private function postValidation()
-    {
-        if (Tools::isSubmit('btnSubmit')) {
-            if (!Tools::getValue('MOBIPAID_ACCESS_KEY') && !Configuration::get('MOBIPAID_ACCESS_KEY')) {
-                $this->postErrors[] = $this->l('Please enter an access key!');
-            }
-        }
-    }
-
-    /**
-     * save all mobipaid backend configuration.
-     *
-     * @return string
-     */
-    private function postProcess()
-    {
-        if (Tools::isSubmit('btnSubmit')) {
-            Configuration::updateValue('MOBIPAID_DESCRIPTION', Tools::getValue('MOBIPAID_DESCRIPTION'));
-            Configuration::updateValue('MOBIPAID_TITLE', Tools::getValue('MOBIPAID_TITLE'));
-            if (Tools::getValue('MOBIPAID_ACCESS_KEY') && Tools::getValue('MOBIPAID_ACCESS_KEY') != "********") {
-                Configuration::updateValue('MOBIPAID_ACCESS_KEY', Tools::getValue('MOBIPAID_ACCESS_KEY'));
-            }
-            Configuration::updateValue('MOBIPAID_ENABLE_LOGGING', Tools::getValue('MOBIPAID_ENABLE_LOGGING'));
-        }
-        $this->html .= $this->displayConfirmation(
-            $this->trans($this->l('Settings updated'), array(), 'Admin.Notifications.Success')
-        );
-    }
-
-    /**
-     * add infos on mobipaid backend configuration
-     *
-     * @return html
-     */
-    protected function displayMobipaidInfos()
-    {
-        return $this->display(__FILE__, 'infos.tpl');
-    }
-
-     /**
-     * get html structure for backend configuration view
-     *
-     * @return html
-     */
-    public function getContent()
-    {
-        $this->html = '';
-
-        if (Tools::isSubmit('btnSubmit')) {
-            $this->postValidation();
-            if (!count($this->postErrors)) {
-                $this->postProcess();
-            } else {
-                foreach ($this->postErrors as $err) {
-                    $this->html .= $this->displayError($err);
-                }
-            }
-        }
-
-        $this->html .= $this->displayMobipaidInfos();
-        $this->html .= $this->renderForm();
-
-        return $this->html;
-    }
-
-    /**
-     * the PrestaShop hook to display payment methods list when proceeding to checkout payment
-     * @param  array $params
-     *
-     * @return array
-     */
-    public function hookPaymentOptions($params)
-    {
-        if (!$this->active) {
-            return;
-        }
-        if (!$this->checkCurrency($params['cart'])) {
-            return;
-        }
-
-        $this->smarty->assign(
-            $this->getTemplateVars()
-        );
-
-        $newOption = new PaymentOption();
-        $paymentController = $this->context->link->getModuleLink(
-            $this->name,
-            'payment',
-            array(),
-            true
-        );
-        $logo = Media::getMediaPath(_PS_MODULE_DIR_.$this->name.'/views/img/logo.png');
-        
-        $newOption->setCallToActionText(Configuration::get('MOBIPAID_TITLE'))
-                ->setAction($paymentController)
-                ->setAdditionalInformation(
-                    $this->fetch('module:mobipaid/views/templates/front/mobipaid_payment_infos.tpl')
-                )
-                ->setLogo($logo);
-
-        return [$newOption];
-    }
-
-    /**
-     * the PrestaShop hook to add script on header of prestashop template
-     * @param  array $parameters
-     *
-     * @return void
-     */
-    public function hookHeader($parameters)
-    {
-        $this->context->controller->addCSS(($this->_path).'views/css/payment_options.css', 'all');
-    }
-
-    /**
-     * the PrestaShop hook to additional script/template/text
-     * on success payment page.
-     * @param  array $parameters
-     *
-     * @return string
-     */
-    public function hookPaymentReturn($parameters)
-    {
-        if (!$this->active) {
-            return;
-        }
-
-        $state = $parameters['order']->getCurrentState();
-        $this->addPluginLogger(
-            'State payment return: '.$state,
-            1,
-            null,
-            'cart',
-            $this->context->cart->id,
-            true
-        );
-        
-        if ($state == Configuration::get('PS_OS_PAYMENT') || $state == 0) {
-            $this->smarty->assign(array(
-                'shop_name' => $this->context->shop->name,
-                'status' => 'ok'
-            ));
-            if (isset($parameters['order']->reference) && !empty($parameters['order']->reference)) {
-                $this->smarty->assign('reference', $parameters['order']->reference);
-            }
-        }
-
-        return $this->display(__FILE__, 'payment_return.tpl');
-    }
-
-    /**
-     * check currency is supported by mobipaid plugin.
-     * @param  object $cart
-     *
-     * @return boolean
-     */
-    public function checkCurrency($cart)
-    {
-        $currency_order = new Currency((int)($cart->id_currency));
-        $currencies_module = $this->getCurrency((int)$cart->id_currency);
-
-        if (is_array($currencies_module)) {
-            foreach ($currencies_module as $currency_module) {
-                if ($currency_order->id == $currency_module['id_currency']) {
-                    return true;
-                }
-            }
-        }
-        return false;
-    }
-
-    /**
-     * render a configuration form.
-     *
-     * @return string
-     */
-    public function renderForm()
-    {
-        $fields_form = array(
-            'form' => array(
-                'legend' => array(
-                    'title' => $this->l('Mobipaid'),
-                    'icon' => 'icon-envelope'
-                ),
-                'input' => array(
-                    array(
-                        'type' => 'text',
-                        'label' => $this->l('Title'),
-                        'name' => 'MOBIPAID_TITLE',
-                        'desc' => $this->l('This is the title which the user sees during checkout.'),
-                        'required' => false
-                    ),
-                    array(
-                        'type' => 'textarea',
-                        'label' => $this->l('Description'),
-                        'name' => 'MOBIPAID_DESCRIPTION',
-                        'desc' => $this->l('This is the description which the user sees during checkout.'),
-                        'required' => false
-                    ),
-                    array(
-                        'type' => 'text',
-                        'label' => $this->l('Access Key'),
-                        'name' => 'MOBIPAID_ACCESS_KEY',
-                        'desc' =>
-                        $this->l('*This is the access key, received from Mobipaid developer portal. ( required )'),
-                        'required' => true
-                    ),
-                    array(
-                        'type' => 'select',
-                        'label' => $this->l('Enable transaction logging for mobipaid.'),
-                        'name' => 'MOBIPAID_ENABLE_LOGGING',
-                        'desc' => $this->l('Enable transaction logging for mobipaid.'),
-                        'options'   =>
-                               array(
-                               'query' => $this->getEnableLogOption(),
-                               'id'     => 'id',
-                               'name'   => 'name'
-                        )
-                    ),
-                ),
-                'submit' => array(
-                    'title' => $this->l('Save'),
-                )
-            ),
-        );
-
-        $helper = new HelperForm();
-        $helper->show_toolbar = false;
-        $helper->id = (int)Tools::getValue('id_carrier');
-        $helper->identifier = $this->identifier;
-        $helper->submit_action = 'btnSubmit';
-        $helper->currentIndex = $this->context->link->getAdminLink('AdminModules', false).
-        '&configure='.
-        $this->name.
-        '&tab_module='.
-        $this->tab.
-        '&module_name='.
-        $this->name;
-
-        $helper->token = Tools::getAdminTokenLite('AdminModules');
-        $helper->tpl_vars = array(
-            'fields_value' => $this->getConfigFieldsValues(),
-        );
-
-        $this->fields_form = array();
-
-        return $helper->generateForm(array($fields_form));
-    }
-
-    /**
-     * get option value for logger.
-     *
-     * @return array
-     */
-    protected function getEnableLogOption()
-    {
-        $displayList = array (
-            array(
-               'id'     => 'log_option_yes',
-               'name'   => $this->l('Yes')
-            ),
-            array(
-               'id'     => "log_option_no",
-               'name'   => $this->l('No')
-            )
-        );
-
-        return $displayList;
-    }
-
-    /**
-     * get value from mobipaid backend configuration.
-     *
-     * @return array
-     */
-    public function getConfigFieldsValues()
-    {
-        return array(
-            'MOBIPAID_DESCRIPTION' => Tools::getValue(
-                'MOBIPAID_DESCRIPTION',
-                Configuration::get('MOBIPAID_DESCRIPTION')
-            ),
-            'MOBIPAID_TITLE' => Tools::getValue('MOBIPAID_TITLE', Configuration::get('MOBIPAID_TITLE')),
-            'MOBIPAID_ACCESS_KEY' => "********",
-            'MOBIPAID_ENABLE_LOGGING' => Tools::getValue(
-                'MOBIPAID_ENABLE_LOGGING',
-                Configuration::get('MOBIPAID_ENABLE_LOGGING')
-            ),
-        );
-    }
-
-    /**
-     * get data order from database using cart id.
-     * @param string $cartId
-     *
-     * @return array
-     */
-    public function getOrderByCartId($cartId)
-    {
-        $sql = "SELECT * FROM mobipaid_order_ref WHERE cart_id ='".pSQL($cartId)."'";
-        $order = Db::getInstance()->getRow($sql);
-
-        return $order;
-    }
-
-    /**
-     * get template variable.
-     *
-     * @return array
-     */
-    public function getTemplateVars()
-    {
-        return [
-            'mobipaid_description' => Configuration::get('MOBIPAID_DESCRIPTION'),
-        ];
-    }
-
-
-    /**
-     * generate secret key using cartId and currency
-     * @param string $cartId
-     * @param string $currency
-     *
-     * @return string
-     */
-    public function generateSecretKey($cartId, $currency)
-    {
-        $secretKey = md5($cartId.$currency);
-        return $secretKey;
-    }
-
-    /**
-     * add additional order status to prestashop.
-     *
-     * @return boolean
-     */
-    public function addMobipaidOrderStatus()
-    {
-        $stateConfig = array();
-        try {
-            $stateConfig['color'] = 'blue';
-            $this->addOrderStatus(
-                'MOBIPAID_PAYMENT_STATUS_PENDING',
-                $this->l('Awaiting mobipaid payment'),
-                $stateConfig
-            );
-            return true;
-        } catch (Exception $exception) {
-            return false;
-        }
-    }
-
-    /**
-     * adding rule for additional order status.
-     * @param string $configKey
-     * @param string $statusName
-     * @param array $stateConfig
-     *
-     * @return void
-     */
-    public function addOrderStatus($configKey, $statusName, $stateConfig)
-    {
-        if (!Configuration::get($configKey)) {
-            $orderState = new OrderState();
-            $orderState->name = array();
-            $orderState->module_name = $this->name;
-            $orderState->send_email = true;
-            $orderState->color = $stateConfig['color'];
-            $orderState->hidden = false;
-            $orderState->delivery = false;
-            $orderState->logable = true;
-            $orderState->invoice = false;
-            $orderState->paid = false;
-            foreach (Language::getLanguages() as $language) {
-                $orderState->template[$language['id_lang']] = 'payment';
-                $orderState->name[$language['id_lang']] = $statusName;
-            }
-
-            if ($orderState->add()) {
-                $mobipaidIcon = dirname(__FILE__).'/logo.gif';
-                $newStateIcon = dirname(__FILE__).'/../../img/os/'.(int)$orderState->id.'.gif';
-                copy($mobipaidIcon, $newStateIcon);
-            }
-
-            Configuration::updateValue($configKey, (int)$orderState->id);
-        }
-    }
-
-    /**
-     * the PrestaShop hook that will be triggered when doing update order status.
-     * @param  array $params
-     *
-     * @return void
-     */
-    public function hookUpdateOrderStatus($params)
-    {
-        $order = new Order((int)($params['id_order']));
-        $transactionLog = $this->getTransactionLogByOrderId($params['id_order']);
-        
-        if ($order->module == "mobipaid"
-            && $order->current_state == Configuration::get('PS_OS_PAYMENT')
-            && $params['newOrderStatus']->id == Configuration::get('PS_OS_REFUND')
-        ) {
-            if ($transactionLog['order_status'] == Configuration::get('PS_OS_PAYMENT')) {
-                $refundResult = $this->refundOrder($params, $transactionLog);
-                $refundStatus =  $refundResult["status"];
-
-                if ($refundStatus == "refund") {
-                    $this->updateTransactionLogStatus(
-                        $transactionLog["payment_id"],
-                        Configuration::get('PS_OS_REFUND'),
-                        $params['id_order']
-                    );
-                    foreach ($order->getProductsDetail() as $product) {
-                        StockAvailable::updateQuantity(
-                            $product['product_id'],
-                            $product['product_attribute_id'],
-                            (int) $product['product_quantity'],
-                            $order->id_shop
-                        );
-                    }
-                    $this->context->cookie->mobipaid_status_refund = 'success';
-                    if (isset($refundResult["balance"]) && $refundResult["balance"] != "0") {
-                        $this->context->cookie->mobipaid_additional_info =
-                        $this->l('Mobipaid notes: You still have amount to be refunded,').
-                        $this->l(' because Merchant use tax/tip when customer paid. ').
-                        $this->l('Please contact the merchant to refund the tax/tip amount.');
-                    }
-                    $messageLog = 'Mobipaid - order has been successfully refunded';
-                    $this->addPluginLogger($messageLog, 1, null, 'Order', $params['id_order'], true);
-                } else {
-                    $this->context->cookie->mobipaid_status_refund = 'failed';
-                    $messageLog = 'Mobipaid - order has not been successfully refunded';
-                    $this->addPluginLogger($messageLog, 3, null, 'Order', $params['id_order'], true);
-                    $this->redirectOrderDetail($params['id_order']);
-                }
-            }
-        }
-    }
-
-    /**
-     * update table mobipaid_order_ref using paymen_id.
-     * @param  string $payment_id
-     * @param  string $orderStatus
-     * @param  string $orderId
-     *
-     * @return void
-     */
-    public function updateTransactionLogStatus($payment_id, $orderStatus, $orderId = false)
-    {
-        $sql = "UPDATE mobipaid_order_ref SET order_status = '".
-        pSQL($orderStatus).
-        "' where payment_id = '".
-        pSQL($payment_id)."'";
-
-        if ($orderId) {
-            $objectType = 'Order';
-            $objectId = $orderId;
-        } else {
-            $objectType = 'Cart';
-            $objectId = $this->context->cart->id;
-        }
-
-        $messageLog = 'Mobipaid - update transaction log status : '. $sql;
-        $this->addPluginLogger($messageLog, 1, null, $objectType, $objectId, true);
-
-        if (!Db::getInstance()->execute($sql)) {
-            $messageLog = 'Mobipaid - failed when updating transaction log status';
-            $this->addPluginLogger($messageLog, 3, null, $objectType, $objectId, true);
-            die('Erreur etc.');
-        }
-        $messageLog = 'Mobipaid - transaction log status succefully saved';
-        $this->addPluginLogger($messageLog, 1, null, $objectType, $objectId, true);
-    }
-
-    /**
-     * get transaction data from table mobipaid_order_ref using orderId.
-     * @param  string $orderId
-     *
-     * @return array
-     */
-    protected function getTransactionLogByOrderId($orderId)
-    {
-        $sql = "SELECT * FROM mobipaid_order_ref WHERE order_id ='".(int)$orderId."'";
-        return Db::getInstance()->getRow($sql);
-    }
-
-    /**
-     * refund and partial refund to payment gateway.
-     * @param  array $params
-     * @param  array $transactionLog
-     * @param  boolean $isPartial
-     *
-     * @return array
-     */
-    public function refundOrder($params, $transactionLog, $isPartial = false)
-    {
-
-        $objectType = 'Order';
-        $objectId = $params['id_order'];
-        $this->addPluginLogger('Mobipaid - start refund process', 1, null, $objectType, $objectId, true);
-
-        $amount = isset($params['partial_amount']) ? $params['partial_amount'] : $transactionLog['amount'];
-        $customer = $this->context->customer;
-        $payment_id = $transactionLog['payment_id'];
-        
-        if ($isPartial) {
-            $amount = $this->setNumberFormat($params['partial_amount']);
-            $payment_id = $transactionLog['payment_id'];
-        }
-
-        $this->addPluginLogger('Mobipaid - get refund parameters', 1, null, $objectType, $objectId, true);
-        $body       = array(
-               'email'  => $customer->email,
-               'amount' => (float)round($amount, 2),
-           );
-        $this->addPluginLogger(json_encode($body), 1, null, $objectType, $objectId, true);
-        
-        MobipaidApi::$accessKey = Configuration::get('MOBIPAID_ACCESS_KEY');
-        $results = MobipaidApi::doRefund($payment_id, $body);
-
-        $messageLog = 'Mobipaid - refund response : '. $results;
-        $this->addPluginLogger($messageLog, 1, null, $objectType, $objectId, true);
-
-        $refundResult = json_decode($results, 1);
-        
-        if ($refundResult["status"] != "refund") {
-            $refundResult['status'] = "error";
-        }
-
-        return $refundResult;
-    }
-
-
-    /**
-    * Hook action order slip add
-    * @param $params array
-    *
-    * @return void
-    */
-    public function hookActionOrderSlipAdd($params)
-    {
-        $order = new Order((int)($params['order']->id));
-
-        if (Tools::isSubmit('partialRefundProduct') && $order->module == "mobipaid"
-            && ($refunds = Tools::getValue('partialRefundProduct'))
-            && is_array($refunds)
-        ) {
-            $amount = 0;
-        
-
-            foreach ($params['productList'] as $product) {
-                $amount += (float)$product['amount'];
-            }
-            
-            if (Tools::getValue('partialRefundShippingCost')) {
-                $amount += (float)Tools::getValue('partialRefundShippingCost');
-            }
-            
-            $transactionLog = $this->getTransactionLogByOrderId($params['order']->id);
-            $refundParams = array(
-                        'id_order' => $params['order']->id,
-                        'partial_amount' => $amount
-                    );
-            $messageLog = 'Mobipaid - refund parameters '.json_encode($refundParams);
-            $this->addPluginLogger($messageLog, 3, null, 'Order', $params['id_order'], true);
-            $messageLog = 'Mobipaid - transactionLog parameters '.json_encode($transactionLog);
-            $this->addPluginLogger($messageLog, 3, null, 'Order', $params['id_order'], true);
-            $refundStatus = $this->refundOrder(
-                $refundParams,
-                $transactionLog,
-                false,
-                true
-            );
-
-            if (isset($refundStatus['status']) && $refundStatus['status'] == 'error') {
-                $this->context->cookie->mobipaid_status_partial_refund = 'failed';
-                $messageLog = 'Mobipaid - order has not been successfully partial refunded';
-                $this->addPluginLogger($messageLog, 3, null, 'Order', $params['id_order'], true);
-                $this->redirectOrderDetail($params['order']->id);
-            } else {
-                $this->context->cookie->mobipaid_status_partial_refund = 'success';
-                $paymentFee = round($this->getPaymentFee($transactionLog), 2);
-                $balance = round((float)$refundStatus["balance"], 2);
-                if ($balance <= $paymentFee && $balance > 0) {
-                    $this->context->cookie->mobipaid_additional_info =
-                    $this->l('Mobipaid notes: You still have amount to be refunded,').
-                    $this->l(' because Merchant use tax/tip when customer paid. ').
-                    $this->l('Please contact the merchant to refund the tax/tip amount.');
-                }
-                $messageLog = 'Mobipaid - order has been successfully partial refunded';
-                $this->addPluginLogger($messageLog, 3, null, 'Order', $params['id_order'], true);
-                $this->redirectOrderDetail($params['order']->id);
-            }
-        }
-    }
-
-    /**
-     * Set the separator for the decimal point,
-     * Set the number of decimal points.
-     * @param string|float $number
-     *
-     * @return string
-     */
-    public function setNumberFormat($number)
-    {
-        $number = (float) str_replace(',', '.', $number);
-        return number_format($number, 2, '.', '');
-    }
-
-    /**
-     * redirection to order detail
-     * @param string $orderId
-     *
-     * @return string
-     */
-    protected function redirectOrderDetail($orderId)
-    {
-        $getAdminLink = $this->context->link->getAdminLink('AdminOrders');
-        $getViewOrder = $getAdminLink.'&vieworder&id_order='.$orderId;
-        Tools::redirectAdmin($getViewOrder);
-    }
-
-    /**
-     * the PrestaShop hook to display error/success message when
-     * capture/refund/create an order at admin page.
-     *
-     * @return string
-     */
-    public function hookdisplayInvoice()
-    {
-        $tplVars = array();
-        $tplVars['successMessage'] = '';
-        $tplVars['errorMessage'] = '';
-
-        if (isset($this->context->cookie->mobipaid_status_refund) ||
-            isset($this->context->cookie->mobipaid_status_partial_refund)) {
-            $notificationMessage = $this->getRefundedNotificationMessage();
-        }
-
-        $orderId = Tools::getValue('id_order');
-        $order = new Order((int)$orderId);
-        $tplVars['module'] = $order->module;
-
-        if (isset($notificationMessage['success'])) {
-            $tplVars['successMessage'] = $notificationMessage['success'];
-        }
-        if (isset($notificationMessage['error'])) {
-            $tplVars['errorMessage'] = $notificationMessage['error'];
-        }
-        if (isset($this->context->cookie->mobipaid_additional_info)) {
-            $tplVars['additionalInfo'] = $this->context->cookie->mobipaid_additional_info;
-            unset($this->context->cookie->mobipaid_additional_info);
-        }
-
-        $this->context->smarty->assign($tplVars);
-
-        return $this->display(__FILE__, 'views/templates/hook/displayStatusOrder.tpl');
-    }
-
-    /**
-     * get refund notification message base on cookie
-     *
-     * @return string
-     */
-    protected function getRefundedNotificationMessage()
-    {
-        $notificationMessage = array();
-        if ($this->context->cookie->mobipaid_status_refund == 'success') {
-            $notificationMessage['success'] = "refund";
-        } elseif ($this->context->cookie->mobipaid_status_refund == 'failed') {
-            $notificationMessage['error'] = "refund";
-        }
-
-        if ($this->context->cookie->mobipaid_status_partial_refund == 'success') {
-            $notificationMessage['success'] = "partial-refund";
-        } elseif ($this->context->cookie->mobipaid_status_partial_refund == 'failed') {
-            $notificationMessage['error'] = "partial-refund";
-        }
-
-        unset($this->context->cookie->mobipaid_status_partial_refund);
-        unset($this->context->cookie->mobipaid_status_refund);
-
-        return $notificationMessage;
-    }
-
-    /**
-     * get payment fee from payment gateway using transactionLog
-     * @param array $transactionLog
-     *
-     * @return string
-     */
-    protected function getPaymentFee($transactionLog)
-    {
-        $paymentResponse = unserialize($transactionLog["payment_response"]);
-        $fee = (float)$paymentResponse["response"]["amount"] - (float)$transactionLog["amount"];
-        return $fee;
-    }
-
-
-    /**
-     * add plugin logger when logger config enable
-     * @param string $message
-     * @param int $severity
-     * @param int $errorCode
-     * @param string $objectType
-     * @param string $objectId
-     * @param boolead $allowDuplicate
-     *
-     * @return void
-     */
-    public function addPluginLogger(
-        $message,
-        $severity = 1,
-        $errorCode = null,
-        $objectType = null,
-        $objectId = null,
-        $allowDuplicate = false
-    ) {
-
-        if ($this->isLoggerActive) {
-            PrestaShopLogger::addLog(
-                $message,
-                $severity,
-                $errorCode,
-                $objectType,
-                $objectId,
-                $allowDuplicate
-            );
-        }
-    }
-
-    /**
-     * save transaction log into table mobipaid_order_ref.
-     * @param  arrat $transactionLog
-     * @param  string $orderId
-     *
-     * @return void
-     */
-
-    public function saveTransactionLog($transactionLog, $orderId)
-    {
-        $sql = "INSERT INTO mobipaid_order_ref (
-            order_id,
-            transaction_id,
-            cart_id,
-            order_status,
-            payment_id,
-            currency,
-            amount,
-            payment_response
-        )
-        VALUES "."('".
-            (int)$orderId."','".
-            pSQL($transactionLog['transaction_id'])."','".
-            pSQL($transactionLog['cart_id'])."','".
-            pSQL($transactionLog['order_status'])."','".
-            pSQL($transactionLog['payment_id'])."','".
-            pSQL($transactionLog['currency'])."','".
-            (float)$transactionLog['amount']."','".
-            pSQL($transactionLog['payment_response']).
-        "')";
-
-        $this->addPluginLogger('Mobipaid - save transaction log : ' . $sql, 1, null, 'Order', $orderId, true);
-
-        if (!Db::getInstance()->execute($sql)) {
-            $this->addPluginLogger(
-                'Mobipaid - failed when saving transaction log',
-                3,
-                null,
-                'Order',
-                $orderId,
-                true
-            );
-            die('Erreur etc.');
-        }
-        $this->addPluginLogger('Mobipaid - transaction log succefully saved', 1, null, 'Order', $orderId, true);
-    }
+ /**
+  * Hooks used by the module.
+  */
+ public const HOOKS = [
+  'paymentOptions',
+  'displayPaymentReturn',
+  'displayAdminOrderMain',
+  'actionEmailSendBefore',
+  'actionProductCancel',
+  'actionObjectOrderSlipAddBefore',
+  'actionOrderStatusUpdate',
+ ];
+
+ /**
+  * Name of the submit button of the settings form.
+  */
+ private const SUBMIT = 'submitMobipaid';
+
+ /**
+  * PrestaShop refund type "product prices, minus the voucher".
+  */
+ private const REFUND_MINUS_VOUCHER = 1;
+
+ /**
+  * PrestaShop refund type "amount of my choice".
+  */
+ private const REFUND_CHOSEN_AMOUNT = 2;
+
+ /**
+  * PrestaShop cancellation type of a standard refund; it always puts products back in stock.
+  */
+ private const ACTION_STANDARD_REFUND = 1;
+
+ /**
+  * Products that PrestaShop put back in stock for the refund in this request.
+  *
+  * @var array
+  */
+ private $restocked = [];
+
+ /**
+  * Payment records; created on first use.
+  *
+  * @var PaymentRepository|null
+  */
+ private $repository = null;
+
+ /**
+  * Set the module details.
+  *
+  * PrestaShop creates the module on many pages,
+  * so nothing is loaded or checked here.
+  *
+  * @return void
+  */
+ public function __construct()
+ {
+  $this->name = 'mobipaid';
+  $this->tab = 'payments_gateways';
+  $this->version = '1.1.0';
+  $this->author = 'Mobipaid';
+  $this->module_key = '1569498170f6de365fb2248b7a12cc52';
+  $this->ps_versions_compliancy = ['min' => '1.7.8.0', 'max' => '9.99.99'];
+  $this->controllers = ['payment', 'paymentResponse', 'validation'];
+  $this->currencies = true;
+  $this->currencies_mode = 'checkbox';
+  $this->need_instance = 0;
+  $this->bootstrap = true;
+
+  parent::__construct();
+
+  $this->displayName = 'Mobipaid';
+  $this->description = $this->l('Receive payments using Mobipaid.');
+  $this->confirmUninstall = $this->l('Are you sure you want to delete these details?');
+ }
+
+ /**
+  * Install the module.
+  *
+  * Creates the tables and the "Awaiting Mobipaid payment" status; both
+  * are reused when the module was installed before.
+  *
+  * @return bool True when the module was installed.
+  */
+ public function install()
+ {
+  // @codeCoverageIgnoreStart
+  if (!extension_loaded('curl')) {
+   $this->_errors[] = $this->l('cURL is required to use this module. Please install the PHP extension cURL.');
+   return false;
+  }
+  // @codeCoverageIgnoreEnd
+
+  return parent::install()
+   && $this->getRepository()->createTables()
+   && $this->installOrderState()
+   && $this->registerHook(self::HOOKS);
+ }
+
+ /**
+  * Remove the settings of the module.
+  *
+  * Payment records and the order status stay, because
+  * existing orders still use them.
+  *
+  * @return bool True when the module was uninstalled.
+  */
+ public function uninstall()
+ {
+  foreach (['TITLE', 'DESCRIPTION', 'ACCESS_KEY', 'ENABLE_LOGGING'] as $key) {
+   Configuration::deleteByName('MOBIPAID_' . $key);
+  }
+
+  return parent::uninstall();
+ }
+
+ /**
+  * Create the order status for orders that wait for a payment.
+  *
+  * An existing Mobipaid status is reused; it never sends an
+  * email or counts the order as paid.
+  *
+  * @return bool True when the status exists.
+  */
+ public function installOrderState(): bool
+ {
+  $state = new OrderState((int)Configuration::getGlobalValue('MOBIPAID_PAYMENT_STATUS_PENDING'));
+
+  if (Validate::isLoadedObject($state) && !$state->deleted) {
+   // 1.0.x created it as a paid status that sends the "payment accepted" email.
+   $state->logable = false;
+   $state->send_email = false;
+   return $state->update();
+  }
+
+  $state = new OrderState();
+  foreach (Language::getLanguages(false) as $language) {
+   $name = $this->l('Awaiting Mobipaid payment', false, $language['locale']);
+   $state->name[(int)$language['id_lang']] = html_entity_decode($name, ENT_QUOTES, 'UTF-8');
+  }
+
+  $state->module_name = $this->name;
+  $state->color = '#34209E';
+  $state->send_email = false;
+  $state->invoice = false;
+  $state->logable = false;
+  $state->paid = false;
+  $state->hidden = false;
+  $state->unremovable = true;
+
+  if (!$state->add()) {
+   return false;
+  }
+
+  copy(__DIR__ . '/logo.gif', _PS_ORDER_STATE_IMG_DIR_ . (int)$state->id . '.gif');
+
+  return Configuration::updateGlobalValue('MOBIPAID_PAYMENT_STATUS_PENDING', (int)$state->id);
+ }
+
+ /**
+  * Show and save the settings page.
+  *
+  * PrestaShop checks the employee's permission and the
+  * security token before it calls this method.
+  *
+  * @return string Page HTML.
+  */
+ public function getContent()
+ {
+  $message = '';
+
+  if (Tools::isSubmit(self::SUBMIT)) {
+   $error = $this->saveSettings();
+   $message = '' === $error
+    ? $this->displayConfirmation($this->l('Settings updated'))
+    : $this->displayError($error);
+  }
+
+  return $message . $this->renderForm();
+ }
+
+ /**
+  * Offer Mobipaid at checkout.
+  *
+  * Hidden until a valid access key is saved, and for
+  * currencies that are turned off for this module.
+  *
+  * @param array $params Hook parameters with the cart.
+  * @return PaymentOption[] The payment option, or an empty list.
+  */
+ public function hookPaymentOptions($params)
+ {
+  if (!$this->isAvailable($params['cart'])) {
+   return [];
+  }
+
+  $title = trim((string)Configuration::get('MOBIPAID_TITLE'));
+  $description = trim((string)Configuration::get('MOBIPAID_DESCRIPTION'));
+
+  $option = new PaymentOption();
+  $option->setModuleName($this->name)
+   ->setCallToActionText('' !== $title ? $title : $this->displayName)
+   ->setLogo(Media::getMediaPath(__DIR__ . '/views/img/logo.svg'))
+   ->setAction($this->getFrontUrl('payment'))
+   ->setInputs([
+    'token' => ['name' => 'token', 'type' => 'hidden', 'value' => Tools::getToken(false)],
+   ]);
+
+  if ('' !== $description) {
+   $this->context->smarty->assign('mobipaid_description', $description);
+   $option->setAdditionalInformation($this->fetch('module:mobipaid/views/templates/front/payment_infos.tpl'));
+  }
+
+  return [$option];
+ }
+
+ /**
+  * Show the payment result on the order confirmation page.
+  *
+  * The page can open before the webhook has arrived; the customer
+  * then reads that the payment is still being confirmed.
+  *
+  * @param array $params Hook parameters with the order.
+  * @return string HTML, empty for orders of other modules.
+  */
+ public function hookDisplayPaymentReturn($params)
+ {
+  $payment = $this->findPayment($params['order'] ?? null);
+  if (null === $payment) {
+   return '';
+  }
+
+  $isPaid = PaymentRepository::SUCCESS === $payment['status'];
+  $this->context->smarty->assign([
+   'mobipaid_is_paid' => $isPaid,
+   'mobipaid_text' => $this->text($isPaid ? 'payment_received' : 'payment_waiting'),
+  ]);
+
+  return $this->fetch('module:mobipaid/views/templates/hook/payment_return.tpl');
+ }
+
+ /**
+  * Show the Mobipaid payment on the order page of the back office.
+  *
+  * Lists the payment ID, the status and the refunded amount, and
+  * warns about a payment that arrived after the cancellation.
+  *
+  * @param array $params Hook parameters with id_order.
+  * @return string HTML, empty for orders of other modules.
+  */
+ public function hookDisplayAdminOrderMain($params)
+ {
+  $order = new Order((int)$params['id_order']);
+  $payment = $this->findPayment($order);
+
+  if (null === $payment) {
+   return '';
+  }
+
+  $precision = (int)(new Currency((int)$order->id_currency))->precision;
+  $isLate = PaymentRepository::PAID_AFTER_CANCEL === $payment['status'];
+  $warning = $isLate ? sprintf($this->text('late_payment'), $payment['payment_id'], $order->reference) : '';
+
+  $this->context->smarty->assign([
+   'mobipaid_warning' => $warning,
+   'mobipaid_rows' => array_filter([
+    $this->l('Status') => $this->text('status_' . ($isLate ? PaymentRepository::SUCCESS : $payment['status'])),
+    $this->l('Message') => $payment['message'],
+    $this->l('Payment ID') => $payment['payment_id'],
+    $this->l('Reference') => $payment['reference'],
+    $this->l('Amount') => $this->formatAmount($payment['amount'], $payment['currency'], $precision),
+    $this->l('Refunded') => (float)$payment['refunded_amount'] > 0
+     ? $this->formatAmount($payment['refunded_amount'], $payment['currency'], $precision)
+     : '',
+   ]),
+  ]);
+
+  return $this->display(__FILE__, 'views/templates/hook/admin_order.tpl');
+ }
+
+ /**
+  * Hold the order confirmation email until the order is paid.
+  *
+  * Only affects the order that this module is
+  * creating at that moment.
+  *
+  * @param array $params Hook parameters of the email.
+  * @return bool False when PrestaShop must not send the email now.
+  */
+ public function hookActionEmailSendBefore($params)
+ {
+  return !$this->getProcessor()->holdMail($params);
+ }
+
+ /**
+  * Remember which products a refund puts back in stock.
+  *
+  * PrestaShop restocks before it creates the credit slip, so this
+  * must be undone when Mobipaid refuses the refund.
+  *
+  * @param array $params Hook parameters with order, id_order_detail, cancel_quantity and action.
+  * @return void
+  */
+ public function hookActionProductCancel($params)
+ {
+  $form = $this->getRefundForm();
+  $isRestocked = self::ACTION_STANDARD_REFUND === (int)($params['action'] ?? 0)
+   || !$params['order']->hasBeenDelivered()
+   || !empty($form['restock']);
+
+  if ($isRestocked) {
+   $this->restocked[(int)$params['id_order_detail']] = (int)$params['cancel_quantity'];
+  }
+ }
+
+ /**
+  * Refund a payment before its credit slip is saved.
+  *
+  * Covers standard and partial refunds of the back office order page; when Mobipaid
+  * refuses, no credit slip is created and the reason is shown.
+  *
+  * @param array $params Hook parameters with the new OrderSlip.
+  * @return void
+  * @throws ModuleErrorException When the refund was refused.
+  */
+ public function hookActionObjectOrderSlipAddBefore($params)
+ {
+  $slip = $params['object'];
+  $order = new Order((int)$slip->id_order);
+  $form = $this->getRefundForm();
+
+  // Credit slips imported through the webservice or paid out as a voucher return no money.
+  if ($this->name !== $order->module || !$this->isBackOffice() || !empty($form['voucher'])) {
+   return;
+  }
+
+  $amount = $this->getSlipAmount($slip, $order, (int)($form['voucher_refund_type'] ?? 0));
+  if ($amount <= 0) {
+   return;
+  }
+
+  try {
+   $this->getProcessor()->refund($order, $amount);
+  } catch (RefundException $e) {
+   $this->undoRestock();
+   throw new ModuleErrorException($e->getMessage());
+  }
+ }
+
+ /**
+  * Refund what is left of a payment before an order becomes "Refunded".
+  *
+  * When Mobipaid refuses, the order keeps its status
+  * and PrestaShop shows the reason.
+  *
+  * @param array $params Hook parameters with newOrderStatus and id_order.
+  * @return void
+  * @throws ModuleErrorException When the refund was refused.
+  */
+ public function hookActionOrderStatusUpdate($params)
+ {
+  if ((int)Configuration::get('PS_OS_REFUND') !== (int)$params['newOrderStatus']->id) {
+   return;
+  }
+
+  $order = new Order((int)$params['id_order']);
+  if ($this->name !== $order->module) {
+   return;
+  }
+
+  try {
+   $this->getProcessor()->refund($order);
+  } catch (RefundException $e) {
+   throw new ModuleErrorException($e->getMessage());
+  }
+ }
+
+ /**
+  * Tell whether Mobipaid can be used for a cart.
+  *
+  * Needs an active module, a valid access key and
+  * a currency that is turned on for this module.
+  *
+  * @param Cart $cart Cart to pay.
+  * @return bool True when it may be offered.
+  */
+ public function isAvailable($cart): bool
+ {
+  if (!$this->active || !Security::isValidAccessKey(Configuration::get('MOBIPAID_ACCESS_KEY'))) {
+   return false;
+  }
+
+  foreach ((array)$this->getCurrency((int)$cart->id_currency) as $currency) {
+   if ((int)$currency['id_currency'] === (int)$cart->id_currency) {
+    return true;
+   }
+  }
+
+  return false;
+ }
+
+ /**
+  * Get the absolute URL of a front controller of this module.
+  *
+  * Uses https whenever it is
+  * turned on for the store.
+  *
+  * @param string $controller Controller name.
+  * @param array $params URL parameters.
+  * @return string Absolute URL.
+  */
+ public function getFrontUrl(string $controller, array $params = []): string
+ {
+  return $this->context->link->getModuleLink($this->name, $controller, $params, true);
+ }
+
+ /**
+  * Get the payment records.
+  *
+  * Shared by the module, its front
+  * controllers and the upgrade script.
+  *
+  * @return PaymentRepository Payment records.
+  */
+ public function getRepository(): PaymentRepository
+ {
+  if (null === $this->repository) {
+   $this->repository = new PaymentRepository();
+  }
+
+  return $this->repository;
+ }
+
+ /**
+  * Get the payment processor.
+  *
+  * Creates orders, applies results
+  * and refunds payments.
+  *
+  * @return PaymentProcessor Payment processor.
+  */
+ public function getProcessor(): PaymentProcessor
+ {
+  return new PaymentProcessor($this, $this->getRepository(), new Logger());
+ }
+
+ /**
+  * Get the webhook handler.
+  *
+  * Used by the paymentResponse
+  * front controller.
+  *
+  * @return Webhook Webhook handler.
+  */
+ public function getWebhook(): Webhook
+ {
+  return new Webhook($this->getRepository(), $this->getProcessor(), new Logger());
+ }
+
+ /**
+  * Get a translated text of the payment process.
+  *
+  * All texts stay in this file, because PrestaShop finds
+  * translations by the file that contains them.
+  *
+  * @param string $key Text key.
+  * @return string Translated text.
+  */
+ public function text(string $key): string
+ {
+  // phpcs:disable Generic.Files.LineLength.TooLong -- One literal per text, so PrestaShop finds it.
+  $texts = [
+   'error_payment_link' => $this->l('We could not start your Mobipaid payment. Please try again or choose another payment method.'),
+   'error_currency' => $this->l('We are sorry, this currency is not supported. Please choose another currency or contact us.'),
+   'error_access_key' => $this->l('The access key is not a valid Mobipaid access key.'),
+   'error_access_key_rejected' => $this->l('Mobipaid rejected the access key: %s'),
+   'error_access_key_check' => $this->l('The access key could not be checked with Mobipaid. Please try again later or contact Mobipaid support.'),
+   'error_pos_currency' => $this->l('Your Mobipaid POS link does not accept %s. Add the currency to the POS link in your Mobipaid account, then save again.'),
+   'error_pos_update' => $this->l('Mobipaid could not add %s to your POS link: %s'),
+   'payment_received' => $this->l('Mobipaid has confirmed your payment. Thank you for your purchase!'),
+   'payment_waiting' => $this->l('We are waiting for Mobipaid to confirm your payment. This usually takes a few minutes; you can follow it in your order history.'),
+   'payment_failed' => $this->l('Mobipaid payment failed.'),
+   'payment_canceled' => $this->l('You cancelled the Mobipaid payment. You can try again or choose another payment method.'),
+   'refund_no_payment' => $this->l('No successful Mobipaid payment was found to refund for this order.'),
+   'refund_failed' => $this->l('Mobipaid could not refund this payment: %s'),
+   'refund_too_high' => $this->l('The refund is higher than the amount that is left to refund (%s).'),
+   'unknown_error' => $this->l('Unknown error from Mobipaid. Please try again or contact Mobipaid support.'),
+   'late_payment' => $this->l('Mobipaid received a payment (payment ID: %1$s) after order #%2$s was cancelled. Refund it in your Mobipaid account, or create a new order for the customer.'),
+   'status_pending' => $this->l('Waiting for payment'),
+   'status_success' => $this->l('Paid'),
+   'status_failed' => $this->l('Failed'),
+   'status_canceled' => $this->l('Cancelled'),
+   'status_refunded' => $this->l('Refunded'),
+  ];
+  // phpcs:enable
+
+  return $texts[$key];
+ }
+
+ /**
+  * Validate and save the settings form.
+  *
+  * The access key and the POS link are checked with Mobipaid first;
+  * an empty access key keeps the key that is already saved.
+  *
+  * @return string Translated error, or an empty string when everything was saved.
+  */
+ private function saveSettings(): string
+ {
+  $accessKey = trim((string)Tools::getValue('MOBIPAID_ACCESS_KEY'));
+  if ('' === $accessKey) {
+   $accessKey = (string)Configuration::get('MOBIPAID_ACCESS_KEY');
+  }
+
+  $currencies = [];
+  foreach (Currency::checkPaymentCurrencies($this->id) ?: [] as $row) {
+   $currencies[] = (string)(new Currency((int)$row['id_currency']))->iso_code;
+  }
+
+  $error = (new AccessKeyCheck($this))->run($accessKey, PosLink::normalizeCurrencies($currencies));
+  if ('' !== $error) {
+   return $error;
+  }
+
+  Configuration::updateValue('MOBIPAID_TITLE', trim(strip_tags((string)Tools::getValue('MOBIPAID_TITLE'))));
+  Configuration::updateValue('MOBIPAID_DESCRIPTION', trim(strip_tags((string)Tools::getValue('MOBIPAID_DESCRIPTION'))));
+  Configuration::updateValue('MOBIPAID_ENABLE_LOGGING', (int)(bool)Tools::getValue('MOBIPAID_ENABLE_LOGGING'));
+  Configuration::updateValue('MOBIPAID_ACCESS_KEY', $accessKey);
+
+  return '';
+ }
+
+ /**
+  * Build the settings form.
+  *
+  * The saved access key is never sent to the browser;
+  * the form only tells that there is one.
+  *
+  * @return string Form HTML.
+  */
+ private function renderForm(): string
+ {
+  $keyHelp = $this->l('API access key from the Mobipaid Merchant Portal. Keys starting with mp_test_ use the sandbox.');
+  $hasKey = Security::isValidAccessKey(Configuration::get('MOBIPAID_ACCESS_KEY'));
+
+  if ($hasKey) {
+   $keyHelp = $this->l('Saved. Leave blank to keep the current key.') . ' ' . $keyHelp;
+  }
+
+  $helper = new HelperForm();
+  $helper->module = $this;
+  $helper->name_controller = $this->name;
+
+  // A full address with its token: a relative one leads to a missing page on PrestaShop 9.
+  $helper->currentIndex = $this->context->link->getAdminLink('AdminModules', true, [], ['configure' => $this->name]);
+  $helper->token = '';
+  $helper->default_form_language = (int)$this->context->language->id;
+
+  $helper->submit_action = self::SUBMIT;
+  $isLogging = in_array((string)Configuration::get('MOBIPAID_ENABLE_LOGGING'), ['1', 'log_option_yes'], true);
+
+  $helper->fields_value = [
+   'MOBIPAID_TITLE' => Tools::getValue('MOBIPAID_TITLE', Configuration::get('MOBIPAID_TITLE')),
+   'MOBIPAID_DESCRIPTION' => Tools::getValue('MOBIPAID_DESCRIPTION', Configuration::get('MOBIPAID_DESCRIPTION')),
+   'MOBIPAID_ACCESS_KEY' => '',
+   'MOBIPAID_ENABLE_LOGGING' => (int)Tools::getValue('MOBIPAID_ENABLE_LOGGING', (int)$isLogging),
+  ];
+
+  return $helper->generateForm([['form' => [
+   'legend' => ['title' => 'Mobipaid ' . $this->version, 'icon' => 'icon-cogs'],
+   'input' => [
+    [
+     'type' => 'text',
+     'label' => $this->l('Title'),
+     'name' => 'MOBIPAID_TITLE',
+     'desc' => $this->l('This is the title which the user sees during checkout.'),
+    ],
+    [
+     'type' => 'text',
+     'label' => $this->l('Description'),
+     'name' => 'MOBIPAID_DESCRIPTION',
+     'desc' => $this->l('This is the description which the user sees during checkout.'),
+    ],
+    [
+     'type' => 'password',
+     'label' => $this->l('Access Key'),
+     'name' => 'MOBIPAID_ACCESS_KEY',
+     'desc' => $keyHelp,
+     'required' => !$hasKey,
+    ],
+    [
+     'type' => 'switch',
+     'label' => $this->l('Debug Log'),
+     'name' => 'MOBIPAID_ENABLE_LOGGING',
+     'is_bool' => true,
+     'desc' => $this->l('Write payment details to the PrestaShop logs. Keys, tokens and personal data are redacted.'),
+     'values' => [
+      ['id' => 'mobipaid_log_on', 'value' => 1, 'label' => $this->l('Yes')],
+      ['id' => 'mobipaid_log_off', 'value' => 0, 'label' => $this->l('No')],
+     ],
+    ],
+   ],
+   'submit' => ['title' => $this->l('Save')],
+  ]]]);
+ }
+
+ /**
+  * Get the Mobipaid payment of an order.
+  *
+  * Orders paid with another module
+  * never have one.
+  *
+  * @param mixed $order Order from a hook.
+  * @return array|null Payment row, or null.
+  */
+ private function findPayment($order): ?array
+ {
+  if (!$order instanceof Order || $this->name !== $order->module) {
+   return null;
+  }
+
+  return $this->getRepository()->findByOrderReference((string)$order->reference);
+ }
+
+ /**
+  * Work out how much money a credit slip returns, including tax.
+  *
+  * The slip of a "product prices, minus the voucher" refund holds the full
+  * product total, so the voucher is taken off here.
+  *
+  * @param OrderSlip $slip New credit slip.
+  * @param Order $order Order of the slip.
+  * @param int $refundType Refund type chosen in the back office.
+  * @return float Amount in the order currency.
+  */
+ private function getSlipAmount($slip, $order, int $refundType): float
+ {
+  $products = (float)$slip->total_products_tax_incl;
+  $shipping = (float)$slip->total_shipping_tax_incl;
+
+  if (self::REFUND_CHOSEN_AMOUNT === $refundType) {
+   return (float)$slip->amount + $shipping;
+  }
+
+  // For prices shown without tax, PrestaShop has already taken the voucher off this total.
+  $isFullTotal = abs((float)$slip->amount - $products) < 0.000001;
+  if (self::REFUND_MINUS_VOUCHER === $refundType && $isFullTotal) {
+   $products -= (float)$order->total_discounts_tax_incl;
+  }
+
+  return $products + $shipping;
+ }
+
+ /**
+  * Take products out of stock again after a refused refund.
+  *
+  * Uses the same limit as PrestaShop: products that were
+  * put back earlier are not counted twice.
+  *
+  * @return void
+  */
+ private function undoRestock(): void
+ {
+  foreach ($this->restocked as $detailId => $quantity) {
+   $detail = new OrderDetail($detailId);
+   $restocked = min($quantity, (int)$detail->product_quantity - (int)$detail->product_quantity_reinjected);
+   if ($restocked > 0) {
+    StockAvailable::updateQuantity(
+     (int)$detail->product_id,
+     (int)$detail->product_attribute_id,
+     -$restocked,
+     (int)$detail->id_shop
+    );
+   }
+  }
+
+  $this->restocked = [];
+ }
+
+ /**
+  * Get the refund form sent by the back office order page.
+  *
+  * Only used to read the options restock, voucher
+  * and voucher_refund_type.
+  *
+  * @return array Form fields, empty when no refund was submitted.
+  */
+ private function getRefundForm(): array
+ {
+  $form = Tools::getValue('cancel_product');
+
+  return is_array($form) ? $form : [];
+ }
+
+ /**
+  * Tell whether this request comes from the back office.
+  *
+  * The constant is only defined
+  * by the admin entry point.
+  *
+  * @return bool True in the back office.
+  */
+ protected function isBackOffice(): bool
+ {
+  return defined('_PS_ADMIN_DIR_');
+ }
+
+ /**
+  * Format an amount with its currency code.
+  *
+  * The code is shown instead of a symbol,
+  * the same way Mobipaid shows it.
+  *
+  * @param mixed $amount Amount.
+  * @param string $currency Currency code (ISO 4217).
+  * @param int $precision Decimals of the currency.
+  * @return string Amount and currency code.
+  */
+ private function formatAmount($amount, string $currency, int $precision): string
+ {
+  return number_format((float)$amount, $precision, '.', '') . ' ' . $currency;
+ }
 }
