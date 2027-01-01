@@ -9,39 +9,17 @@
 
  <config name="testVersion" value="7.2-"/>
 
- <!-- PSR-12, indented with one space per .editorconfig. PrestaShop loads the module, controllers and upgrade scripts by name, without namespaces. -->
+ <!-- PSR-12. The PrestaShop validator wants the license header right after the opening tag. PrestaShop loads the module, controllers and upgrade scripts by name, without namespaces. -->
  <rule ref="PSR12">
+  <exclude name="PSR12.Files.FileHeader.SpacingAfterBlock"/>
   <exclude name="PSR1.Classes.ClassDeclaration.MissingNamespace"/>
   <exclude name="PSR1.Files.SideEffects.FoundWithSymbols"/>
   <exclude name="Squiz.Classes.ValidClassName.NotCamelCaps"/>
  </rule>
- <rule ref="Generic.WhiteSpace.ScopeIndent">
-  <properties>
-   <property name="indent" value="1"/>
-   <property name="tabIndent" value="false"/>
-  </properties>
- </rule>
- <rule ref="PSR2.Methods.FunctionCallSignature">
-  <properties>
-   <property name="indent" value="1"/>
-  </properties>
- </rule>
- <rule ref="Squiz.Functions.MultiLineFunctionDeclaration">
-  <properties>
-   <property name="indent" value="1"/>
-  </properties>
- </rule>
- <rule ref="PSR2.ControlStructures.SwitchDeclaration">
-  <properties>
-   <property name="indent" value="1"/>
-  </properties>
- </rule>
- <rule ref="PSR12.ControlStructures.ControlStructureSpacing">
-  <properties>
-   <property name="indent" value="1"/>
-  </properties>
- </rule>
  <rule ref="Generic.Files.LineLength">
+  <properties>
+   <property name="lineLimit" value="160"/>
+  </properties>
   <exclude-pattern>*/translations/*</exclude-pattern>
  </rule>
 

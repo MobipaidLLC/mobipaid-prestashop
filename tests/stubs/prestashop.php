@@ -270,13 +270,13 @@ namespace {
   {
    return Shop::$payments[$this->reference] ?? [];
   }
-  public function addOrderPayment(float $amount, $method = null, $transactionId = null)
+  public function addOrderPayment(string $amount, $method = null, $transactionId = null)
   {
    if (Shop::fails('add_payment')) {
     return false;
    }
    $payment = new OrderPayment();
-   $payment->amount = $amount;
+   $payment->amount = (float)$amount;
    $payment->transaction_id = $transactionId;
    Shop::$payments[$this->reference][] = $payment;
    return true;
@@ -468,6 +468,10 @@ namespace {
     }
    };
    $c->cookie = new class() {
+    public function __set(string $key, $value)
+    {
+     $this->$key = $value;
+    }
     public $id_cart = 0;
     public $written = false;
     public function write()
@@ -610,7 +614,7 @@ namespace {
  {
   public $errors = [];
   public ?Context $context = null;
-  public ?Mobipaid $module = null;
+  public $module;
   public function isTokenValid()
   {
    return Shop::$tokenValid;

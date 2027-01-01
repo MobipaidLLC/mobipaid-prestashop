@@ -2,8 +2,16 @@
 
 /**
  * Copyright © Mobipaid.
+ *
  * Licensed under the GNU General Public License v3.0 or later; see LICENSE.
+ *
+ * @author    Mobipaid <info@mobipaid.com>
+ * @copyright Mobipaid
+ * @license   https://www.gnu.org/licenses/gpl-3.0.html GPL-3.0-or-later
  */
+if (!defined('_PS_VERSION_')) {
+    exit;
+}
 
 /**
  * Starts a Mobipaid payment for the cart of the customer.
@@ -15,61 +23,70 @@
  */
 class MobipaidPaymentModuleFrontController extends ModuleFrontController
 {
- /**
-  * Always use https when the store has it.
-  *
-  * @var bool
-  */
- public $ssl = true;
+    /**
+     * Mobipaid module, set by PrestaShop.
+     *
+     * @var Mobipaid
+     */
+    public $module;
 
- /**
-  * Send the customer to the payment page.
-  *
-  * The form token, the cart and the customer are checked first;
-  * errors are shown on the checkout page.
-  *
-  * @return void
-  */
- public function postProcess()
- {
-  $cart = $this->context->cart;
-  $customer = new Customer((int)$cart->id_customer);
+    /**
+     * Always use https when the store has it.
+     *
+     * @var bool
+     */
+    public $ssl = true;
 
-  $isReady = $this->isTokenValid()
-   && Validate::isLoadedObject($customer)
-   && $cart->id_address_delivery
-   && $cart->id_address_invoice
-   && $cart->nbProducts() > 0
-   && $this->isModuleAllowed()
-   && $this->module->isAvailable($cart);
+    /**
+     * Send the customer to the payment page.
+     *
+     * The form token, the cart and the customer are checked first;
+     * errors are shown on the checkout page.
+     *
+     * @return void
+     */
+    public function postProcess()
+    {
+        $cart = $this->context->cart;
+        $customer = new Customer((int) $cart->id_customer);
 
-  if (!$isReady) {
-   $this->errors[] = $this->module->text('error_payment_link');
-   $this->redirectWithNotifications($this->context->link->getPageLink('order', true));
-   return;
-  }
+        $isReady = $this->isTokenValid()
+            && Validate::isLoadedObject($customer)
+            && $cart->id_address_delivery
+            && $cart->id_address_invoice
+            && $cart->nbProducts() > 0
+            && $this->isModuleAllowed()
+            && $this->module->isAvailable($cart);
 
-  $payment = $this->module->getProcessor()->start($cart, $customer);
+        if (!$isReady) {
+            $this->errors[] = $this->module->text('error_payment_link');
+            $this->redirectWithNotifications($this->context->link->getPageLink('order', true));
 
-  if (null === $payment['url']) {
-   $this->errors[] = $this->module->text($payment['error']);
-   $this->redirectWithNotifications($this->context->link->getPageLink('order', true));
-   return;
-  }
+            return;
+        }
 
-  Tools::redirect($payment['url']);
- }
+        $payment = $this->module->getProcessor()->start($cart, $customer);
 
- /**
-  * Tell whether PrestaShop offers this module to the customer.
-  *
-  * Applies the country, group and carrier restrictions
-  * set in Payment > Preferences.
-  *
-  * @return bool True when the module may be used.
-  */
- private function isModuleAllowed(): bool
- {
-  return in_array($this->module->name, array_column(Module::getPaymentModules(), 'name'), true);
- }
+        if (null === $payment['url']) {
+            $this->errors[] = $this->module->text($payment['error']);
+            $this->redirectWithNotifications($this->context->link->getPageLink('order', true));
+
+            return;
+        }
+
+        Tools::redirect($payment['url']);
+    }
+
+    /**
+     * Tell whether PrestaShop offers this module to the customer.
+     *
+     * Applies the country, group and carrier restrictions
+     * set in Payment > Preferences.
+     *
+     * @return bool true when the module may be used
+     */
+    private function isModuleAllowed(): bool
+    {
+        return in_array($this->module->name, array_column(Module::getPaymentModules(), 'name'), true);
+    }
 }
