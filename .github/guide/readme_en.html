@@ -1,0 +1,243 @@
+<!doctype html>
+<html lang="en">
+ <head>
+  <meta charset="utf-8" />
+  <title>Mobipaid for PrestaShop: User Guide</title>
+  <style>
+   @page {
+    size: A4;
+    margin: 20mm 18mm;
+   }
+   body {
+    font:
+     11pt/1.5 "Segoe UI",
+     Arial,
+     sans-serif;
+    color: #1f2430;
+   }
+   h1 {
+    font-size: 24pt;
+    line-height: 1.2;
+    color: #34209e;
+    margin: 0 0 4mm;
+   }
+   h2 {
+    font-size: 15pt;
+    color: #34209e;
+    margin: 9mm 0 2mm;
+    break-after: avoid;
+   }
+   h3 {
+    font-size: 11.5pt;
+    margin: 4mm 0 1mm;
+    break-after: avoid;
+   }
+   p,
+   ul,
+   ol {
+    margin: 0 0 3mm;
+   }
+   li {
+    margin-bottom: 1mm;
+   }
+   table {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 0 0 4mm;
+   }
+   th,
+   td {
+    border: 1px solid #cfd3dc;
+    padding: 2mm 3mm;
+    text-align: left;
+    vertical-align: top;
+   }
+   th {
+    background: #f1f0f9;
+   }
+   tr {
+    break-inside: avoid;
+   }
+  </style>
+ </head>
+ <body>
+  <h1>Mobipaid for PrestaShop</h1>
+  <p>User guide for module version 1.1.1</p>
+  <p>
+   With this module, customers pay for their order on the payment page hosted by
+   Mobipaid. Card details are entered on that page and never reach your store.
+  </p>
+
+  <h2>1. Requirements</h2>
+  <table>
+   <tr>
+    <th>Item</th>
+    <th>Requirement</th>
+   </tr>
+   <tr>
+    <td>PrestaShop</td>
+    <td>1.7.8.0 to 9.x</td>
+   </tr>
+   <tr>
+    <td>PHP</td>
+    <td>7.2 or newer, in a version that your PrestaShop supports</td>
+   </tr>
+   <tr>
+    <td>PHP extension</td>
+    <td>cURL</td>
+   </tr>
+   <tr>
+    <td>Website</td>
+    <td>
+     HTTPS, and reachable from the internet so that Mobipaid can confirm
+     payments
+    </td>
+   </tr>
+   <tr>
+    <td>Mobipaid</td>
+    <td>
+     A merchant account and an API access key. Register at
+     https://register.mobipaid.com
+    </td>
+   </tr>
+  </table>
+
+  <h2>2. Installation</h2>
+  <ol>
+   <li>In the back office, open <b>Modules &gt; Module Manager</b>.</li>
+   <li>Click <b>Upload a module</b> and select the module zip file.</li>
+   <li>Wait for the success message, then click <b>Configure</b>.</li>
+  </ol>
+  <h3>Update from an older version</h3>
+  <p>
+   Back up your store, then upload the new zip file in the same way. Your
+   settings and payment records are kept.
+  </p>
+
+  <h2>3. Configuration</h2>
+  <table>
+   <tr>
+    <th>Setting</th>
+    <th>Description</th>
+   </tr>
+   <tr>
+    <td>Title</td>
+    <td>
+     Name of the payment method at checkout. "Mobipaid" is used when it is
+     empty.
+    </td>
+   </tr>
+   <tr>
+    <td>Description</td>
+    <td>Optional text shown below the payment method at checkout.</td>
+   </tr>
+   <tr>
+    <td>Access Key</td>
+    <td>
+     API access key from the Mobipaid Merchant Portal. Keys that start with
+     mp_test_ use the sandbox. A saved key is never shown again; leave the field
+     blank to keep it.
+    </td>
+   </tr>
+   <tr>
+    <td>Debug Log</td>
+    <td>
+     Writes payment details to <b>Advanced Parameters &gt; Logs</b>. Keys,
+     tokens, card numbers and personal data are masked. Errors are always
+     logged.
+    </td>
+   </tr>
+  </table>
+  <ol>
+   <li>
+    Enter your access key and click <b>Save</b>. The module checks the key with
+    Mobipaid first. It also adds missing store currencies to your Mobipaid POS
+    link.
+   </li>
+   <li>
+    Open <b>Payment &gt; Preferences</b> and allow Mobipaid for your currencies,
+    countries, customer groups and carriers.
+   </li>
+   <li>
+    Place a test order with a sandbox key before you enter your live key.
+   </li>
+  </ol>
+
+  <h2>4. How payments work</h2>
+  <ol>
+   <li>The customer selects Mobipaid and confirms the order.</li>
+   <li>
+    PrestaShop creates the order with the status
+    <b>Awaiting Mobipaid payment</b> and opens the Mobipaid payment page.
+   </li>
+   <li>
+    Mobipaid confirms the result to your store. The module checks the signature,
+    currency and amount before it changes the order.
+   </li>
+   <li>
+    A paid order changes to <b>Payment accepted</b>, and the order confirmation
+    email is sent.
+   </li>
+  </ol>
+  <p>
+   After a failed or cancelled payment, the products are put back in the cart so
+   the customer can try again. Unpaid orders older than 24 hours are cancelled
+   when the next payment result arrives.
+  </p>
+
+  <h2>5. Refunds</h2>
+  <table>
+   <tr>
+    <th>Action on the order page</th>
+    <th>Result</th>
+   </tr>
+   <tr>
+    <td>Partial refund or Standard refund</td>
+    <td>Mobipaid refunds the amount of the credit slip.</td>
+   </tr>
+   <tr>
+    <td>Change the status to Refunded</td>
+    <td>Mobipaid refunds everything that has not been refunded yet.</td>
+   </tr>
+   <tr>
+    <td>Refund with "Generate a voucher"</td>
+    <td>PrestaShop creates the voucher only. Mobipaid returns no money.</td>
+   </tr>
+  </table>
+  <p>
+   If Mobipaid refuses a refund, PrestaShop shows the reason and the refund is
+   not recorded on the order.
+  </p>
+
+  <h2>6. Frequently asked questions</h2>
+  <h3>Mobipaid is not shown at checkout. What can I check?</h3>
+  <p>
+   Check that the module is enabled, that an access key is saved, and that
+   <b>Payment &gt; Preferences</b> allows Mobipaid for the currency, country,
+   customer group and carrier of the order.
+  </p>
+  <h3>Why does a paid order still wait for its payment?</h3>
+  <p>
+   Your store has not received the confirmation from Mobipaid. Check that the
+   store is reachable over HTTPS from the internet and that no firewall or
+   password blocks it. Then look for Mobipaid messages in
+   <b>Advanced Parameters &gt; Logs</b>.
+  </p>
+  <h3>A payment arrived after the order was cancelled. What now?</h3>
+  <p>
+   The order stays cancelled and shows a warning with the payment ID. Refund the
+   payment in your Mobipaid account, or create a new order for the customer.
+  </p>
+  <h3>What happens when I uninstall the module?</h3>
+  <p>
+   The settings are removed. Payment records and the order status stay, because
+   existing orders use them.
+  </p>
+
+  <h2>7. Support</h2>
+  <p>
+   Email info@mobipaid.com with your PrestaShop version, PHP version, module
+   version and the order reference. Never send your access key.
+  </p>
+ </body>
+</html>
