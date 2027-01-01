@@ -3,7 +3,7 @@
 global $_MODULE;
 $_MODULE = [];
 $_MODULE['<{mobipaid}prestashop>mobipaid_d6155fa0602c18bd4ac95b5e4805b1ca'] = 'Recevez des paiements avec Mobipaid.';
-$_MODULE['<{mobipaid}prestashop>mobipaid_e09484ba6c16bc20236b63cc0d87ee95'] = 'Êtes-vous sûr de vouloir supprimer ces détails ?';
+$_MODULE['<{mobipaid}prestashop>mobipaid_e09484ba6c16bc20236b63cc0d87ee95'] = 'Êtes-vous sûr de vouloir supprimer ces détails ?';
 $_MODULE['<{mobipaid}prestashop>mobipaid_89de471e8e19040efe659e0e929b2ab8'] = 'cURL est nécessaire pour utiliser ce module. S\'il vous plaît installer l\'extension php cURL.';
 $_MODULE['<{mobipaid}prestashop>mobipaid_062038e6288664816b83bd3b88bac463'] = 'En attente du paiement Mobipaid';
 $_MODULE['<{mobipaid}prestashop>mobipaid_c888438d14855d7d96a2724ee9c306bd'] = 'Paramètres mis à jour';
