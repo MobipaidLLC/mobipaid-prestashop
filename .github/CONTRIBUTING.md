@@ -116,4 +116,8 @@ python .github/scripts/build-packages.py
 
 The archive is `mobipaid-prestashop-<version>.zip`. Its root holds one `mobipaid/` folder, as the PrestaShop Module Manager expects.
 
-Attach the `.zip` to the GitHub release and, when listed, submit it through the [PrestaShop Marketplace](https://addons.prestashop.com/).
+The script also writes the same package as `mobipaid.zip`, the name the PrestaShop Marketplace expects.
+
+The user guide `mobipaid/docs/readme_en.pdf` is printed to PDF from `.github/guide/readme_en.html`; update both together.
+
+Attach `mobipaid-prestashop-<version>.zip` to the GitHub release and submit `mobipaid.zip` through the [PrestaShop Marketplace](https://addons.prestashop.com/).

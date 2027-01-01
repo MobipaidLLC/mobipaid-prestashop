@@ -1,3 +1,9 @@
+## 1.1.1 - 01 Jan 2027 - shop version compatible PrestaShop 1.7.8.0 - 9.x
+
+- meet the rules of the PrestaShop Marketplace validator and follow its coding standard
+- block direct access to the module's PHP files with an .htaccess file and version checks
+- add a user guide in English as a PDF in the docs folder
+
 ## 1.1.0 - 30 Dec 2026 - shop version compatible PrestaShop 1.7.8.0 - 9.x
 
 - update compatibility with prestashop 8 and 9 and php 8.5 (minimum 1.7.8.0 and php 7.2)
