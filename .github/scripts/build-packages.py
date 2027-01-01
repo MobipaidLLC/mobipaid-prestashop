@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """Build the installable module package from mobipaid/ into build/.
 
-  mobipaid-prestashop-<version>.zip    PrestaShop, for Modules > Module Manager > Upload a module.
+  mobipaid-prestashop-<version>.zip    GitHub release, for Modules > Module Manager > Upload a module.
+  mobipaid.zip                         The same package, named as the PrestaShop Marketplace expects.
 
 Usage: python .github/scripts/build-packages.py
 """
 
 import re
+import shutil
 import zipfile
 from pathlib import Path
 
@@ -34,4 +36,5 @@ entries.append(("mobipaid/LICENSE", ROOT / "LICENSE"))
 with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as archive:
     for name, path in entries:
         archive.write(path, name)
+shutil.copyfile(target, BUILD / "mobipaid.zip")
 print(f"{target.relative_to(ROOT).as_posix()} ({len(entries)} files)")
